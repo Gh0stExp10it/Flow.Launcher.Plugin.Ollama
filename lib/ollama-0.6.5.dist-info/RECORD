@@ -1,0 +1,15 @@
+ollama-0.6.5.dist-info/INSTALLER,sha256=zuuue4knoyJ-UwPPXg8fezS7VCrXJQrAP7zeNuwvFQg,4
+ollama-0.6.5.dist-info/METADATA,sha256=6TctUeWqjOu2rejV13Qe9T6jke913ly7igOQlZrpi0I,8006
+ollama-0.6.5.dist-info/RECORD,,
+ollama-0.6.5.dist-info/REQUESTED,sha256=47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU,0
+ollama-0.6.5.dist-info/WHEEL,sha256=2iZrJkDIkeDh0k9SikKMqFuRP-ua6mb4Ir1AsER4BEw,87
+ollama-0.6.5.dist-info/licenses/LICENSE,sha256=WTTtLODRUVS825yFIDIQq6wNpDFK80CB4230WZ-QsiY,1058
+ollama/__init__.py,sha256=4NkYUssqGCeeY6Qsez2Q7tsjiqGhamWLinWMReW8knk,1650
+ollama/__pycache__/__init__.cpython-310.pyc,,
+ollama/__pycache__/_client.cpython-310.pyc,,
+ollama/__pycache__/_types.cpython-310.pyc,,
+ollama/__pycache__/_utils.cpython-310.pyc,,
+ollama/_client.py,sha256=UcyRV-q3uq22567CYf6cm7jmfXyaK7fH_EWKGfadH5w,41695
+ollama/_types.py,sha256=I3V3g7q7ySvMlh5LZVHLrzxDogk4kt7PnGrEOvMA6RA,19266
+ollama/_utils.py,sha256=vmlYBdY9MmNNGIdB8Ie78p3Skeiqf_CYVeDGA3_2cCo,2732
+ollama/py.typed,sha256=47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU,0

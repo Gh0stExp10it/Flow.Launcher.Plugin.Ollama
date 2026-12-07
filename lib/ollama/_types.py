@@ -517,6 +517,7 @@ class ModelDetails(SubscriptableBaseModel):
 
 class ListResponse(SubscriptableBaseModel):
   class Model(SubscriptableBaseModel):
+    name: Optional[str] = None
     model: Optional[str] = None
     modified_at: Optional[datetime] = None
     digest: Optional[str] = None
@@ -569,6 +570,8 @@ class ShowResponse(SubscriptableBaseModel):
   modelfile: Optional[str] = None
 
   license: Optional[str] = None
+
+  licenses: Optional[List[str]] = None
 
   details: Optional[ModelDetails] = None
 
@@ -648,6 +651,8 @@ SystemOneQuestion = Annotated[Union[SystemOneChoiceQuestion, SystemOneNoulQuesti
 class SystemOneRequest(SubscriptableBaseModel):
   model: str
   state: SystemOneContent
+  images: Optional[Sequence[Image]] = None
+  'Images shared by all questions; base64 PNG, JPEG, or WebP.'
   questions: Dict[str, SystemOneQuestion]
   keep_alive: Optional[Union[float, str]] = None
 
