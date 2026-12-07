@@ -166,7 +166,8 @@ class _DefinitionsRemapping:
             # Deduplicate the schemas for each alternative; the idea is that we only want to remap to a new DefsRef
             # if it introduces no ambiguity, i.e., there is only one distinct schema for that DefsRef.
             for defs_ref in schemas_for_alternatives:
-                schemas_for_alternatives[defs_ref] = _deduplicate_schemas(schemas_for_alternatives[defs_ref])
+                if len(schemas_for_alternatives[defs_ref]) > 1:
+                    schemas_for_alternatives[defs_ref] = _deduplicate_schemas(schemas_for_alternatives[defs_ref])
 
             # Build the remapping
             defs_remapping: dict[DefsRef, DefsRef] = {}
@@ -247,7 +248,9 @@ class GenerateJsonSchema:
         definitions: Definitions in the schema.
 
     Args:
-        by_alias: Whether to use field aliases in the generated schemas.
+        by_alias: Whether to use field aliases as keys in the generated JSON Schema. If `None` (the default),
+            aliases are used unless disabled by the configuration (i.e. `validate_by_alias=False` for validation
+            schemas). An explicit value takes precedence over the configuration.
         ref_template: The format string to use when generating reference names.
         union_format: The format to use when combining schemas from unions together. Can be one of:
 
@@ -270,11 +273,13 @@ class GenerateJsonSchema:
 
     def __init__(
         self,
-        by_alias: bool = True,
+        by_alias: bool | None = None,
         ref_template: str = DEFAULT_REF_TEMPLATE,
         union_format: Literal['any_of', 'primitive_type_array'] = 'any_of',
     ) -> None:
-        self.by_alias = by_alias
+        # `None` means "not explicitly set": aliases are used, unless disabled by the config (e.g. `validate_by_alias`)
+        self._by_alias = by_alias
+        self.by_alias = by_alias is not False
         self.ref_template = ref_template
         self.union_format: Literal['any_of', 'primitive_type_array'] = union_format
 
@@ -503,11 +508,12 @@ class GenerateJsonSchema:
                 json_schema = self.ser_schema(ser_schema)
 
                 # It might be that the 'serialization'` is skipped depending on `when_used`.
-                # This is only relevant for `nullable` schemas though, so we special case here.
+                # This is only relevant for `nullable` schemas though (possibly wrapped, e.g. when
+                # using a field serializer on a field with a default value), so we special case here.
                 if (
                     json_schema is not None
                     and ser_schema.get('when_used') in ('unless-none', 'json-unless-none')
-                    and schema_or_field['type'] == 'nullable'
+                    and _is_nullable_schema(schema_or_field)
                 ):
                     json_schema = self.get_union_of_schemas([{'type': 'null'}, json_schema])
             if json_schema is None:
@@ -723,11 +729,10 @@ class GenerateJsonSchema:
         Returns:
             The generated JSON schema.
         """
-        str_schema = core_schema.str_schema()
+        json_schema: JsonSchemaValue = {'type': 'string'}
         pattern = self.get_decimal_pattern(schema)
         if pattern is not None:
-            str_schema['pattern'] = pattern
-        json_schema = self.str_schema(str_schema)
+            json_schema['pattern'] = pattern
         if self.mode == 'validation':
             multiple_of = schema.get('multiple_of')
             le = schema.get('le')
@@ -1684,7 +1689,8 @@ class GenerateJsonSchema:
         if field['type'] == 'computed-field':
             alias: Any = field.get('alias', name)
         elif self.mode == 'validation':
-            alias = name if not self._config.validate_by_alias else field.get('validation_alias', name)
+            use_alias = self._config.validate_by_alias if self._by_alias is None else self._by_alias
+            alias = field.get('validation_alias', name) if use_alias else name
         else:
             alias = field.get('serialization_alias', name)
         if isinstance(alias, str):
@@ -1844,8 +1850,10 @@ class GenerateJsonSchema:
                 f"model_config['json_schema_extra']={json_schema_extra} should be a dict, callable, or None"
             )
 
-        if hasattr(cls, '__deprecated__'):
-            json_schema['deprecated'] = True
+        # Only the class decorated with `@deprecated` is deprecated, not its subclasses (the attribute is
+        # inherited, but the runtime only warns on instantiation of the decorated class).
+        if '__deprecated__' in cls.__dict__:
+            json_schema.setdefault('deprecated', True)
 
     def resolve_ref_schema(self, json_schema: JsonSchemaValue) -> JsonSchemaValue:
         """Resolve a JsonSchemaValue to the non-ref schema if it is a $ref schema.
@@ -1902,7 +1910,7 @@ class GenerateJsonSchema:
         if self.mode == 'serialization':
             # If you still want to include the field in the generated JSON schema,
             # override this method and return True
-            return not field.get('serialization_exclude')
+            return not field.get('serialization_exclude') and not field.get('init_only')
         elif self.mode == 'validation':
             return True
         else:
@@ -2720,7 +2728,7 @@ class GenerateJsonSchema:
 
 def model_json_schema(
     cls: type[BaseModel] | type[PydanticDataclass],
-    by_alias: bool = True,
+    by_alias: bool | None = None,
     ref_template: str = DEFAULT_REF_TEMPLATE,
     union_format: Literal['any_of', 'primitive_type_array'] = 'any_of',
     schema_generator: type[GenerateJsonSchema] = GenerateJsonSchema,
@@ -2730,8 +2738,9 @@ def model_json_schema(
 
     Args:
         cls: The model class to generate a JSON Schema for.
-        by_alias: If `True` (the default), fields will be serialized according to their alias.
-            If `False`, fields will be serialized according to their attribute name.
+        by_alias: Whether to use field aliases as keys in the generated JSON Schema. If `None` (the default),
+            aliases are used unless disabled by the configuration (i.e. `validate_by_alias=False` for validation
+            schemas). An explicit value takes precedence over the configuration.
         ref_template: The template to use for generating JSON Schema references.
         union_format: The format to use when combining schemas from unions together. Can be one of:
 
@@ -2769,7 +2778,7 @@ def model_json_schema(
 def models_json_schema(
     models: Sequence[tuple[type[BaseModel] | type[PydanticDataclass], JsonSchemaMode]],
     *,
-    by_alias: bool = True,
+    by_alias: bool | None = None,
     title: str | None = None,
     description: str | None = None,
     ref_template: str = DEFAULT_REF_TEMPLATE,
@@ -2780,7 +2789,9 @@ def models_json_schema(
 
     Args:
         models: A sequence of tuples of the form (model, mode).
-        by_alias: Whether field aliases should be used as keys in the generated JSON Schema.
+        by_alias: Whether to use field aliases as keys in the generated JSON Schema. If `None` (the default),
+            aliases are used unless disabled by the configuration (i.e. `validate_by_alias=False` for validation
+            schemas). An explicit value takes precedence over the configuration.
         title: The title of the generated JSON Schema.
         description: The description of the generated JSON Schema.
         ref_template: The reference template to use for generating JSON Schema references.
@@ -3251,3 +3262,22 @@ def _get_ser_schema_for_default_value(schema: CoreSchema) -> core_schema.PlainSe
         return cast('core_schema.PlainSerializerFunctionSerSchema', ser_schema)
     if _core_utils.is_function_with_inner_schema(schema):
         return _get_ser_schema_for_default_value(schema['schema'])
+
+
+def _is_nullable_schema(schema: CoreSchemaOrField) -> bool:
+    """Whether the schema is a `'nullable'` schema, possibly wrapped in default, validator function, chain,
+    lax-or-strict and JSON-or-Python schemas.
+
+    For the latter three, the same inner schema as the one used to generate the serialization JSON Schema
+    is checked (see the corresponding `GenerateJsonSchema` methods).
+    """
+    if schema['type'] == 'default' or _core_utils.is_function_with_inner_schema(schema):
+        return _is_nullable_schema(schema['schema'])
+    if schema['type'] == 'chain':
+        return _is_nullable_schema(schema['steps'][-1])
+    if schema['type'] == 'lax-or-strict':
+        # See TODO in `GenerateJsonSchema.lax_or_strict_schema()`:
+        return _is_nullable_schema(schema['strict_schema'] if schema.get('strict', False) else schema['lax_schema'])
+    if schema['type'] == 'json-or-python':
+        return _is_nullable_schema(schema['json_schema'])
+    return schema['type'] == 'nullable'
