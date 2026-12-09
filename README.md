@@ -5,7 +5,7 @@ The plugin offers two interaction options, copying the answer directly to the cl
 ![Plugin Example](./Images/plugin-example.gif)
 
 ## Prerequisites
-The Ollama plugin requires Python 3.9 or later. Official support for Python 3.8 ended with release v1.1.2. The plugin has been tested and verified with Python versions between 3.9 and 3.13.
+The Ollama plugin requires Flow Launcher 1.18.0 or later and Python 3.10 or later. The required Python libraries are included for 64-bit Windows, so no manual dependency installation is needed. Model download notifications are displayed directly in Flow Launcher.
 
 To interact with a local LLM (Large Language Model) and use this plugin, an Ollama instance (server) must be running. There are two different installation variants here, which you can also select depending on the underlying OS:
 1. Installation via Docker (OS independent)
@@ -62,6 +62,10 @@ To interact with a local LLM (Large Language Model) and use this plugin, an Olla
 |Chat preview length|100|Length of the chat preview, freely selectable. [View an example](#example)|
 |Prompt Stop|&#124;&#124;|Characters to indicate end of prompt. This saves computing time, as otherwise the LLM is executed every time a key is pressed.|
 |Log Level|ERROR|The Log Level can be adjusted for error analysis. Normally not of interest for users.|
+
+If a model is missing and automatic download is disabled, the plugin offers an explicit download action and an option to open settings. Selecting the download action does not change the automatic-download setting. Before a manual or automatic download, a Flow Launcher notification reports that the download has started and may take a while depending on the model size and connection. After a successful manual download, the original prompt is retried. Manual download failures are shown as Flow Launcher notifications; automatic download failures appear as actionable results. No live download percentage is displayed yet.
+
+Connection failures, server errors, and empty responses appear as actionable results. Requests are only sent after the prompt ends with the configured Prompt Stop characters. Unexpected errors are logged to `plugin.log`.
 
 ## Example
 ![Plugin Example without Preview](./Images/plugin-example.png)

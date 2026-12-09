@@ -1,8 +1,67 @@
 import logging
 import os
 import re
+from json import JSONDecodeError
 from datetime import datetime, timedelta
-from ollama import Client as OllamaClient, ChatResponse as OllamaChatResponse, ResponseError as OllamaResponseError
+from httpx import ConnectTimeout, HTTPError, NetworkError, ProxyError, Timeout, TimeoutException
+from pydantic import ValidationError
+from ollama import Client as OllamaClient, RequestError as OllamaRequestError, ResponseError as OllamaResponseError
+
+
+class OllamaError(Exception):
+    """Base class for expected Ollama failures."""
+
+
+class OllamaConnectionError(OllamaError):
+    """Raised when a connection to the configured Ollama host fails."""
+
+    def __init__(self, host: str):
+        self.host = host
+        super().__init__("Cannot connect to the Ollama service.")
+
+
+class OllamaModelNotFoundError(OllamaError):
+    def __init__(self, host: str, model: str):
+        self.host = host
+        self.model = model
+        super().__init__(f"Model '{model}' is not installed.")
+
+
+class OllamaRequestFailedError(OllamaError):
+    def __init__(self, message: str, status_code=None):
+        self.status_code = status_code
+        super().__init__(message)
+
+
+class OllamaDownloadError(OllamaRequestFailedError):
+    def __init__(self, model: str, message: str, status_code=None):
+        self.model = model
+        super().__init__(message, status_code)
+
+
+class OllamaEmptyResponseError(OllamaError):
+    def __init__(self):
+        super().__init__("Ollama returned an empty response.")
+
+
+class OllamaFileSaveError(OllamaError):
+    """Raised when a chat file cannot be read or written."""
+
+    def __init__(self, path: str):
+        self.path = path
+        super().__init__(f"Could not save chat to '{path}'.")
+
+
+CONNECTION_ERRORS = (ConnectionError, ConnectTimeout, NetworkError, ProxyError)
+
+
+def request_error_message(error):
+    if isinstance(error, TimeoutException):
+        return "The Ollama request timed out."
+    if isinstance(error, (JSONDecodeError, ValidationError)):
+        return "Ollama returned an invalid response."
+    return str(error) or "The Ollama request failed."
+
 
 class Ollama:
     def __init__(self, ollama_host, ollama_model):
@@ -27,11 +86,20 @@ class Ollama:
         """
         if not self.initialized:
             # Initialize
-            self.ollama_client = OllamaClient(host=self.ollama_host)
+            self.ollama_client = OllamaClient(
+                host=self.ollama_host,
+                timeout=Timeout(None, connect=5.0)
+            )
             self.initialized = True
             logging.info("Ollama-Client initialized.")
 
-    def check_model(self, pull_model: bool) -> bool:
+    def close(self):
+        """Release the connection after a request in the persistent V2 process."""
+        if self.initialized:
+            self.ollama_client.close()
+            self.initialized = False
+
+    def check_model(self, pull_model: bool, on_download=None) -> bool:
         """
         Checks if the specified Ollama model exists and attempts to download it if not.
         
@@ -40,7 +108,10 @@ class Ollama:
             * pull_model (bool, optional): A flag indicating whether to automatically download the model if it's not found. Defaults to False.
 
         Returns:
-            * bool: True if the model exists and can be communicated with, False otherwise.
+            * bool: True if the model exists or was downloaded successfully.
+
+        Raises:
+            OllamaError: If the model is missing or the request fails.
         """
         self.initialize()
         
@@ -48,19 +119,33 @@ class Ollama:
             self.ollama_client.chat(self.ollama_model)
             logging.info(f"LLM/Model '{self.ollama_model}' exists, no download required!")
             return True
+        except CONNECTION_ERRORS as e:
+            raise OllamaConnectionError(self.ollama_host) from e
         except OllamaResponseError as e:
-            logging.error(f"Error: <{e.status_code}> - {e.error}")
-            
             if e.status_code == 404:
                 if pull_model:
-                    logging.info(f"The model '{self.ollama_model}' will now be downloaded automatically!!")
-                    self.ollama_client.pull(self.ollama_model)
+                    if on_download is not None:
+                        on_download()
+                    self.download_model()
                     return True
-                else:
-                    logging.error(f"The model cannot be pulled if the automatic download has not been configured by the user!")
-                    return False
-            else:
-                return False
+                raise OllamaModelNotFoundError(self.ollama_host, self.ollama_model) from e
+            raise OllamaRequestFailedError(e.error, e.status_code) from e
+        except (HTTPError, OllamaRequestError, JSONDecodeError, ValidationError) as e:
+            raise OllamaRequestFailedError(request_error_message(e)) from e
+
+    def download_model(self):
+        """Download the configured model after automatic or explicit approval."""
+        self.initialize()
+        try:
+            response = self.ollama_client.pull(self.ollama_model)
+        except CONNECTION_ERRORS as e:
+            raise OllamaConnectionError(self.ollama_host) from e
+        except OllamaResponseError as e:
+            raise OllamaDownloadError(self.ollama_model, e.error, e.status_code) from e
+        except (HTTPError, OllamaRequestError, JSONDecodeError, ValidationError) as e:
+            raise OllamaDownloadError(self.ollama_model, request_error_message(e)) from e
+        if not response or response.status != "success":
+            raise OllamaDownloadError(self.ollama_model, "Ollama did not confirm a successful download.")
     
     def chat(self, query: str) -> tuple[str, int]:
         """
@@ -71,26 +156,28 @@ class Ollama:
             * query (str, optional): The message to send to the model.
 
         Returns:
-            * str: The response content from the model, or None if an error occurs.
+            * tuple[str, int]: The response content and duration in nanoseconds.
+
+        Raises:
+            OllamaError: If the request fails or returns no answer.
         """
         try:
-            response: OllamaChatResponse = self.ollama_client.chat(model=self.ollama_model,
-                                                                   messages=[
-                                                                       {
-                                                                           "role": "user",
-                                                                           "content": query,
-                                                                        },
-                                                                    ])
+            response = self.ollama_client.chat(
+                model=self.ollama_model,
+                messages=[{"role": "user", "content": query}]
+            )
 
-            if response and response.message:
-                return response.message.content, response.total_duration
-            else:
-                logging.error(f"Invalid response from the Ollama-Server: {response}")
-                return "", 0
+            if not response or not response.message or not (response.message.content or "").strip():
+                raise OllamaEmptyResponseError()
+            return response.message.content, response.total_duration or 0
+        except CONNECTION_ERRORS as e:
+            raise OllamaConnectionError(self.ollama_host) from e
         except OllamaResponseError as e:
-            logging.error(f"Ollama Response Error: <{e.status_code}> - {e.error}")
-        except Exception as e:
-            logging.error(f"Ollama Unexpected Error: {e}")
+            if e.status_code == 404:
+                raise OllamaModelNotFoundError(self.ollama_host, self.ollama_model) from e
+            raise OllamaRequestFailedError(e.error, e.status_code) from e
+        except (HTTPError, OllamaRequestError, JSONDecodeError, ValidationError) as e:
+            raise OllamaRequestFailedError(request_error_message(e)) from e
 
     def shorten(self, string: str, length: int, preserve_newline: bool = False) -> str:
         """
@@ -119,51 +206,43 @@ class Ollama:
         """
         Saves a chat conversation with timestamps to a text file.
         Appends the new conversation to an existing file with the same name if it exists.
-        Raises a `PermissionError` exception if there's a permission issue while reading or writing the file.
+        Raises `OllamaFileSaveError` if reading or writing the chat file fails.
 
         Args:
             * self (object): Reference to the current object instance.
             * query (str): The user's query sent to the Ollama model.
             * response (str): The response received from the Ollama model.
             * timestamp (datetime): The timestamp of when the conversation occurred.
-            * duration (int): The total processing time of the request on the Ollama server in milliseconds.
+            * duration (int): The total processing time of the request on the Ollama server in nanoseconds.
 
         Returns:
-            * absolute_filename (int): The absolute path of the saved file.
+            * str: The absolute path of the successfully saved file.
         """
         formatted_query_timestamp = timestamp.strftime("%Y-%m-%d %H:%M:%S")
         formatted_filename_timestamp = timestamp.strftime("%Y-%m-%d_%H-%M-%S")
         
-        # Create a timedelta object with milliseconds and remaining microseconds
-        milliseconds = duration // 1000000
-        microseconds = duration % 1000000
-        delta = timedelta(milliseconds=milliseconds, microseconds=microseconds)
+        # datetime supports microsecond precision; Ollama reports nanoseconds.
+        delta = timedelta(microseconds=duration // 1000)
         response_timestamp = timestamp + delta
         formatted_response_timestamp = response_timestamp.strftime("%Y-%m-%d %H:%M:%S")
         
         new_content = f"[{formatted_query_timestamp}] User: {query}\n[{formatted_response_timestamp}] Ollama: {response}\n\n"
         
         filename = f"Ollama_Chat_{formatted_filename_timestamp}.txt"
-        absolute_filename = os.path.abspath(filename)
-        
-        if os.path.exists(filename):
-            try:
+        try:
+            filename = os.path.abspath(filename)
+            if os.path.exists(filename):
                 with open(filename, "r", encoding="utf-8") as file:
                     existing_content = file.read()
-            except PermissionError:
-                logging.error(PermissionError)
-        else:
-            existing_content = ""
-            
-        new_content = new_content + existing_content
-        
-        try:
+            else:
+                existing_content = ""
+
             with open(filename, "w", encoding="utf-8") as file:
-                file.write(new_content)
-        except PermissionError:
-            logging.error(PermissionError)
-        
-        return absolute_filename
+                file.write(new_content + existing_content)
+        except (OSError, UnicodeError) as error:
+            raise OllamaFileSaveError(filename) from error
+
+        return filename
     
     def remove_cot(self, string: str) -> str:
         """
