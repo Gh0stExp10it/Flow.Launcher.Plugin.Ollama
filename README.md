@@ -5,7 +5,7 @@ The plugin offers two interaction options, copying the answer directly to the cl
 ![Plugin Example](./Images/plugin-example.gif)
 
 ## Prerequisites
-The Ollama plugin requires Flow Launcher 2.1.4 or later and Python 3.10 or later. It uses the bidirectional Python V2 protocol to display notifications while a download is running. The bundled Windows x64 binaries cover Python 3.10 through 3.15.
+The Ollama plugin requires Flow Launcher 1.18.0 or later and Python 3.10 or later. Python V2 was introduced in Flow Launcher 1.17.0; version 1.18.0 added the settings delivery required by this plugin. Flow Launcher 2.1.4 or later is recommended; older versions have not been verified on Windows. The plugin uses the bidirectional Python V2 protocol to display notifications while a download is running. The bundled Windows x64 binaries cover Python 3.10 through 3.15.
 
 To interact with a local LLM (Large Language Model) and use this plugin, an Ollama instance (server) must be running. There are two different installation variants here, which you can also select depending on the underlying OS:
 1. Installation via Docker (OS independent)
