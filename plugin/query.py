@@ -8,7 +8,7 @@ from pyflowlauncher.api import NotSupportedError
 
 from .ollama import (
     Ollama, OllamaError, OllamaConnectionError, OllamaModelNotFoundError,
-    OllamaDownloadError, OllamaRequestFailedError, OllamaEmptyResponseError,
+    OllamaDownloadError, OllamaRequestFailedError, OllamaEmptyResponseError, OllamaFileSaveError,
 )
 
 
@@ -68,6 +68,11 @@ class ErrorHandlingMethod(Method):
         if isinstance(error, OllamaEmptyResponseError):
             return [self._result("Ollama returned an empty response", "Enter: try again.",
                                  self._retry_action(query))]
+        if isinstance(error, OllamaFileSaveError):
+            return [self._result(
+                "Chat could not be saved",
+                "Check the destination folder and write permissions. Enter: open settings.",
+                API.open_setting_dialog())]
         return [self._result("An unexpected error occurred",
                              "See plugin.log for details. Enter: open settings.",
                              API.open_setting_dialog())]

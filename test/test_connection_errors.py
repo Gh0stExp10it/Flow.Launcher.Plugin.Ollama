@@ -1,7 +1,10 @@
 import asyncio
+import errno
 import json
 import sys
+import tempfile
 import unittest
+from datetime import datetime
 from itertools import product
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,6 +16,7 @@ sys.path.append(str(project_dir / "lib"))
 
 import httpx
 from ollama import Client
+from plugin.ollama import Ollama, OllamaFileSaveError
 from plugin.query import Query, DownloadModel
 
 
@@ -242,6 +246,42 @@ class ErrorHandlingTests(unittest.TestCase):
             action = asyncio.run(DownloadModel(plugin)(self.host, "test-model", "Explain Docker ||"))
         client.return_value.download_model.assert_called_once()
         self.assertEqual(action["Method"], "Flow.Launcher.ChangeQuery")
+
+    def test_file_save_failures_preserve_copy_action_and_show_settings(self):
+        cases = [(True, PermissionError("Cannot read chat")),
+                 (False, PermissionError("Cannot write chat")),
+                 (False, OSError(errno.ENOSPC, "Disk is full"))]
+        for existing_file, error in cases:
+            with self.subTest(existing_file=existing_file, error=error):
+                plugin = self.make_plugin()
+                plugin.settings["save_response"] = True
+                transport = httpx.MockTransport(lambda request: httpx.Response(200, json={
+                    "message": {"role": "assistant", "content": "Answer"}, "total_duration": 0}))
+                with Client(host=self.host, transport=transport) as client:
+                    with patch("plugin.ollama.OllamaClient", return_value=client), \
+                         patch("plugin.ollama.os.path.exists", return_value=existing_file), \
+                         patch("plugin.ollama.open", side_effect=error, create=True):
+                        results = asyncio.run(Query(plugin)("Test ||"))["Result"]
+                self.assertEqual([result["Title"] for result in results],
+                                 ["Copy Response to Clipboard", "Chat could not be saved"])
+                self.assertEqual(results[0]["JsonRPCAction"]["Parameters"][0], "Answer")
+                self.assertEqual(results[1]["JsonRPCAction"]["Method"], "Flow.Launcher.OpenSettingDialog")
+                logged_error = plugin.logger.error.call_args.args[1]
+                self.assertIsInstance(logged_error, OllamaFileSaveError)
+                self.assertIs(logged_error.__cause__, error)
+
+    def test_successful_file_save_preserves_existing_content(self):
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "chat.txt"
+            destination.write_text("Previous conversation", encoding="utf-8")
+            with patch("plugin.ollama.os.path.abspath", return_value=str(destination)):
+                filename = Ollama(self.host, "test-model").save_file(
+                    "Question", "Answer", datetime(2026, 12, 9, 12), 0)
+            self.assertEqual(filename, str(destination))
+            content = destination.read_text(encoding="utf-8")
+            self.assertIn("User: Question", content)
+            self.assertIn("Ollama: Answer", content)
+            self.assertTrue(content.endswith("Previous conversation"))
 
 
 if __name__ == "__main__":

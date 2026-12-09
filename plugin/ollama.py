@@ -44,6 +44,14 @@ class OllamaEmptyResponseError(OllamaError):
         super().__init__("Ollama returned an empty response.")
 
 
+class OllamaFileSaveError(OllamaError):
+    """Raised when a chat file cannot be read or written."""
+
+    def __init__(self, path: str):
+        self.path = path
+        super().__init__(f"Could not save chat to '{path}'.")
+
+
 CONNECTION_ERRORS = (ConnectionError, ConnectTimeout, NetworkError, ProxyError)
 
 
@@ -198,7 +206,7 @@ class Ollama:
         """
         Saves a chat conversation with timestamps to a text file.
         Appends the new conversation to an existing file with the same name if it exists.
-        Raises a `PermissionError` exception if there's a permission issue while reading or writing the file.
+        Raises `OllamaFileSaveError` if reading or writing the chat file fails.
 
         Args:
             * self (object): Reference to the current object instance.
@@ -208,7 +216,7 @@ class Ollama:
             * duration (int): The total processing time of the request on the Ollama server in milliseconds.
 
         Returns:
-            * absolute_filename (int): The absolute path of the saved file.
+            * str: The absolute path of the successfully saved file.
         """
         formatted_query_timestamp = timestamp.strftime("%Y-%m-%d %H:%M:%S")
         formatted_filename_timestamp = timestamp.strftime("%Y-%m-%d_%H-%M-%S")
@@ -223,26 +231,20 @@ class Ollama:
         new_content = f"[{formatted_query_timestamp}] User: {query}\n[{formatted_response_timestamp}] Ollama: {response}\n\n"
         
         filename = f"Ollama_Chat_{formatted_filename_timestamp}.txt"
-        absolute_filename = os.path.abspath(filename)
-        
-        if os.path.exists(filename):
-            try:
+        try:
+            filename = os.path.abspath(filename)
+            if os.path.exists(filename):
                 with open(filename, "r", encoding="utf-8") as file:
                     existing_content = file.read()
-            except PermissionError:
-                logging.error(PermissionError)
-        else:
-            existing_content = ""
-            
-        new_content = new_content + existing_content
-        
-        try:
+            else:
+                existing_content = ""
+
             with open(filename, "w", encoding="utf-8") as file:
-                file.write(new_content)
-        except PermissionError:
-            logging.error(PermissionError)
-        
-        return absolute_filename
+                file.write(new_content + existing_content)
+        except (OSError, UnicodeError) as error:
+            raise OllamaFileSaveError(filename) from error
+
+        return filename
     
     def remove_cot(self, string: str) -> str:
         """
