@@ -213,7 +213,7 @@ class Ollama:
             * query (str): The user's query sent to the Ollama model.
             * response (str): The response received from the Ollama model.
             * timestamp (datetime): The timestamp of when the conversation occurred.
-            * duration (int): The total processing time of the request on the Ollama server in milliseconds.
+            * duration (int): The total processing time of the request on the Ollama server in nanoseconds.
 
         Returns:
             * str: The absolute path of the successfully saved file.
@@ -221,10 +221,8 @@ class Ollama:
         formatted_query_timestamp = timestamp.strftime("%Y-%m-%d %H:%M:%S")
         formatted_filename_timestamp = timestamp.strftime("%Y-%m-%d_%H-%M-%S")
         
-        # Create a timedelta object with milliseconds and remaining microseconds
-        milliseconds = duration // 1000000
-        microseconds = duration % 1000000
-        delta = timedelta(milliseconds=milliseconds, microseconds=microseconds)
+        # datetime supports microsecond precision; Ollama reports nanoseconds.
+        delta = timedelta(microseconds=duration // 1000)
         response_timestamp = timestamp + delta
         formatted_response_timestamp = response_timestamp.strftime("%Y-%m-%d %H:%M:%S")
         

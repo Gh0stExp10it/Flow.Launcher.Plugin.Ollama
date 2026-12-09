@@ -27,6 +27,15 @@ jobs:
           path: 'plugin.json'
           prop_path: 'Version'
       - run: echo ${{steps.version.outputs.prop}} 
+      - name: Check release notes
+        env:
+          PLUGIN_VERSION: ${{ steps.version.outputs.prop }}
+        run: |
+          notes_file=".github/release-notes/v${PLUGIN_VERSION}.md"
+          if [ ! -s "$notes_file" ]; then
+            echo "Missing release notes: $notes_file" >&2
+            exit 1
+          fi
       - name: Install libraries and dependencies
         run: |
           # Update pip
@@ -46,5 +55,7 @@ jobs:
         with:
           files: 'Flow.Launcher.Plugin.Ollama.zip'
           tag_name: "v${{steps.version.outputs.prop}}"
+          body_path: .github/release-notes/v${{ steps.version.outputs.prop }}.md
+          generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

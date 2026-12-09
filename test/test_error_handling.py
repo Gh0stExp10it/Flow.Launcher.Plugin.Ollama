@@ -276,11 +276,11 @@ class ErrorHandlingTests(unittest.TestCase):
             destination.write_text("Previous conversation", encoding="utf-8")
             with patch("plugin.ollama.os.path.abspath", return_value=str(destination)):
                 filename = Ollama(self.host, "test-model").save_file(
-                    "Question", "Answer", datetime(2026, 12, 9, 12), 0)
+                    "Question", "Answer", datetime(2026, 12, 9, 12), 1_999_000)
             self.assertEqual(filename, str(destination))
             content = destination.read_text(encoding="utf-8")
             self.assertIn("User: Question", content)
-            self.assertIn("Ollama: Answer", content)
+            self.assertIn("[2026-12-09 12:00:00] Ollama: Answer", content)
             self.assertTrue(content.endswith("Previous conversation"))
 
 
