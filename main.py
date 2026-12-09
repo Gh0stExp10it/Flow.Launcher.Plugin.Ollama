@@ -10,10 +10,11 @@ sys.path.insert(0, os.path.join(parent_folder_path, 'plugin'))
 sys.path.insert(0, parent_folder_path)
 sys.path.insert(0, os.path.join(parent_folder_path, 'lib'))
 
-from plugin.query import Query
+from plugin.query import Query, DownloadModel
 from pyflowlauncher import Plugin
 
 if __name__ == "__main__":
     plugin = Plugin()
     plugin.add_method(Query(plugin))
+    plugin.add_method(DownloadModel(plugin))
     plugin.run()
